@@ -80,11 +80,13 @@ precise zero-label/transductive/zero-shot distinction.
 | Time-window/covariance-estimator factorial, replicated on PhysioNet at n=30 and n=109 | see manuscript Table 5 | `paper/eval_e3_physionet_factorial.py`, `paper/stats_e3_physionet_factorial.py` | reproducible, resumable per-cell |
 | Supervised architectures (EEGNetv4, ShallowFBCSPNet, ATCNet) directly on BCI-IV 2a and PhysioNet30; EEGNetv4 additionally on full PhysioNet (n=109) | see manuscript Table 14 | `paper/run_dl_loso_sweep.py`, `paper/eval_e1_eegnet_physionet_full.py` (Kaggle GPU) | reproducible given GPU |
 | Third population, Cho2017 (52 subjects): classical methods, ensemble, EEGNetv4 | see manuscript Table 7 | `paper/eval_e5_third_dataset.py`, `paper/eval_e5_best_cnn.py`, `paper/eval_e5_best_cnn_noea.py` | reproducible |
-| LaBraM foundation model: frozen zero-shot, positive control, source-only fine-tuning (2 regimes) | all at chance | `paper/eval_foundation_model_labram.py`, `paper/eval_labram_source_finetune.py` | reproducible, CPU-feasible for the frozen probe; GPU for fine-tuning |
+| LaBraM foundation model, `braindecode` integration: frozen zero-shot, positive control, source-only fine-tuning (2 regimes), narrowband convention | near chance (25.8-28.4%) | `paper/eval_foundation_model_labram.py`, `paper/eval_labram_source_finetune_v2.py` | reproducible, CPU-feasible for the frozen probe; GPU for fine-tuning |
+| LaBraM, official repository implementation: same configurations, narrowband convention | near chance (26.9-29.8%), matches `braindecode` on 4/5 configs | `paper/eval_labram_official.py` | reproducible; needs the official LaBraM repo + checkpoint (see script docstring) |
+| LaBraM, official implementation, re-run under the official repository's own input preprocessing (0.1-75Hz+notch, raw-scale, 4s window) instead of this project's narrowband convention | full-backbone fine-tune reaches 44.17% ± 5.56%, **not significantly different from EEGNetv4+EA** under a matched window (p=0.57); zero-shot/positive-control/last-2 remain near chance | `paper/eval_labram_benchmark_reproduction.py`, `paper/eval_labram_factorial.py` | reproducible; GPU required; see manuscript Section 13.4 for the full preprocessing-isolation factorial that identifies preprocessing (not split structure or training-pool size) as the cause |
 | CBraMod attempt (documented upstream loading bug); BIOT exclusion (channel-scheme incompatibility) | not available | `paper/eval_foundation_model_cbramod.py` | fails reproducibly with the exact traceback described in the manuscript's Limitations; not a result to reproduce |
 | Euclidean Alignment ablation (EA on/off), PhysioNet + Cho2017, FgMDM/MEKT | see manuscript Section 13 | `paper/eval_e9_alignment_ablation.py`, `paper/stats_e9_alignment_ablation.py` | reproducible |
 | Statistical analysis (all populations, Holm-Bonferroni corrected) | see `paper/results/stats_*.csv`, `paper/results/statistical_tests_*.csv` | `paper/stats_analysis.py` and the per-experiment `stats_*.py` scripts | reproducible, deterministic |
-| Independent claim verification (every aggregate number vs. raw per-subject CSVs) | 16/16 verified | `paper/verify_all_claims.py` | reproducible, deterministic |
+| Independent claim verification (every aggregate number vs. raw per-subject CSVs) | 41/41 verified | `paper/verify_all_claims.py` | reproducible, deterministic |
 | Machine-readable claim-to-evidence audit (every manuscript number mapped to script+data) | 98/98 verified | `paper/build_claim_evidence_audit.py`, `paper/build_claim_evidence_audit_r2.py` → `reports/claim_evidence_audit.csv` | reproducible, deterministic |
 
 **On the two headline accuracy figures:** 52.39% is the in-sample, optimistically selected
@@ -140,13 +142,22 @@ MOABB-downloaded — see **Datasets** above).
 ## Setup
 
 ```bash
-pip install torch numpy scipy scikit-learn moabb mne pyriemann matplotlib seaborn braindecode
+pip install torch numpy scipy scikit-learn moabb mne pyriemann matplotlib seaborn braindecode huggingface_hub
 ```
 
 (Exact pinned versions were not preserved from the original run; any reasonably recent release of
 each package should reproduce the reported results within the reported variance. Pretraining and
 the supervised-architecture training in Family 4 ran on a single Kaggle GPU; all classical and
 domain-adaptation methods, including both headline ensemble numbers, run on CPU only.)
+
+**Official LaBraM implementation scripts** (`eval_labram_official.py`, `eval_labram_factorial.py`,
+`eval_labram_benchmark_reproduction.py`, `diagnose_labram_embedding_crosscheck.py`) additionally
+require: `pip install timm`, a local clone of the official LaBraM repository
+(https://github.com/935963004/LaBraM) with its own released checkpoint
+(`checkpoints/labram-base.pth`, obtained per that repository's own instructions), and the
+`LABRAM_OFFICIAL_REPO` environment variable set to that clone's path (defaults to
+`/tmp/labram_official` if unset). These scripts were run on a GPU (Kaggle T4); the frozen-probe
+and positive-control variants are CPU-feasible but slow.
 
 ## Reproducing results
 
@@ -159,6 +170,9 @@ python paper/eval_e7_confidence_weighted_fusion.py  # confidence-weighted refine
 python paper/eval_spdnet_matched_protocol.py        # SPDNet matched-protocol fairness check (Table 8)
 python paper/tune_spdnet_matched_protocol.py        # SPDNet hyperparameter search, PhysioNet30 source-val only
 python paper/eval_spdnet_matched_protocol_tuned.py  # SPDNet matched-protocol, tuned config (Table 8)
+python -m paper.eval_labram_official --task finetune --mode full --seeds 42 0 123  # official-impl. LaBraM fine-tune, narrowband
+python -m paper.eval_labram_factorial --cell p1s2 --seeds 42 0 123  # LaBraM official preprocessing, 9-fold LOSO (44.17%)
+python -m paper.eval_labram_benchmark_reproduction --seeds 42 0 123  # published-benchmark split reproduction (41.98%)
 ```
 
 Methods requiring pretraining (Families 1/2) are trained first via the corresponding `train_*.py`
@@ -178,8 +192,17 @@ seeded at 42 unless a seed sweep is explicitly being performed.
 | SPDNet matched-protocol fairness check, tuned config (Table 8, "Robustness to hyperparameter tuning") | `eval_spdnet_matched_protocol_tuned.py` + `stats_spdnet_tuned_protocol.py` | per-fold CSVs under `paper/results/` (`e1_dlloso_spdnet_tuned_*`) |
 | LaBraM weight-loading audit (state-dict key reconciliation) | `diagnose_labram_weight_loading.py` | `paper/results/a1_labram_statedict_audit.json` |
 | LaBraM qk-norm/layer-scale fix, buggy-vs-fixed comparison | `diagnose_labram_qknorm_fix.py` | `paper/results/a1_labram_qknorm_fix_stats.csv`, `a1_labram_qknorm_fix_perfold.csv` |
+| LaBraM official-bandwidth preprocessing check (Section 13.4) | `eval_labram_wideband.py` | `paper/results/a2_labram_wideband_*.csv` |
+| LaBraM `braindecode` vs. official-repository embedding cross-check | `diagnose_labram_embedding_crosscheck.py` | `paper/results/a4_labram_embedding_crosscheck.json` |
+| LaBraM "learned patcher" ablation (official vs. `braindecode` architecture difference) | `diagnose_labram_learned_patcher_ablation.py` | `paper/results/a4_labram_learned_patcher_ablation_stats.csv` |
+| LaBraM fine-tuning, official recipe, `braindecode` integration (3 seeds, both regimes) | `eval_labram_source_finetune_v2.py` | `paper/results/a3_labram_finetune_v2_*.csv` |
+| LaBraM training diagnostics (tiny-batch overfit, curves, random-init control, within-subject binary) | `diagnose_labram_training_diagnostics.py` | `paper/results/a5_labram_training_diagnostics.json` |
+| LaBraM, official repository implementation: zero-shot, positive control, fine-tuning (both regimes), vs. `braindecode`/EEGNetv4+EA/chance | `eval_labram_official.py` | `paper/results/labram_official_*.csv` |
+| Published-LaBraM-benchmark reproduction (CBraMod/EEG-FM-Bench shared split, Table "benchmarkrepro") | `eval_labram_benchmark_reproduction.py` | `paper/results/a6_labram_benchmark_reproduction.csv` |
+| Preprocessing-by-split-structure factorial isolating the cause of the narrowband-vs-official-preprocessing gap (Section 13.4) | `eval_labram_factorial.py` | `paper/results/a7_labram_*.csv` |
+| EEGNetv4+EA re-run under the matched 4s window (LaBraM's official preprocessing) | `run_dl_loso_sweep.py` (`window_name="bench4s"`) | `paper/results/e1_dlloso_eegnetv4_ea_bench4s_seed*_bci2a.csv` |
 | BCI-IV 2a FgMDM/MEKT no-EA vs. EA ablation | `eval_e9_alignment_ablation_bci2a.py` | `paper/results/stats_e9_alignment_ablation_bci2a.csv`, `bci2a_fgmdm_noea.csv`, `bci2a_mekt_noea.csv` |
-| Target-data-budget curve (Figure 8, Section 13.6) | `eval_e6_transductive_inductive.py` (pre-existing) + new stats computed this round | `paper/results/e6_transductive_inductive_summary.csv`, `e6_transductive_inductive_stats.csv` |
+| Target-data-budget curve (Figure 8, Section 13.6) | `eval_e6_transductive_inductive.py` (pre-existing) + `stats_analysis.py`-based paired tests | `paper/results/e6_transductive_inductive_summary.csv`, `e6_transductive_inductive_stats.csv` |
 | Ensemble-member diversity (pairwise disagreement, gain over best member) | `diagnose_ensemble_diversity.py` | `paper/results/e1_ensemble_diversity.csv` |
 
 Each script writes one per-fold CSV; every reported mean/std/kappa is independently recomputed
