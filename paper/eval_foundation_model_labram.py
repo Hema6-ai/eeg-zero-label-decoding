@@ -71,20 +71,41 @@ from paper import config
 from paper.models.heads import LinearProbe
 from paper.utils import classification_metrics
 
-# Reproduced verbatim from https://github.com/935963004/LaBraM/blob/main/utils.py (verified live
-# this session), truncated after the first 64 entries since this checkpoint's position_embedding
-# table only has 64 channel slots (see module docstring).
-STANDARD_1020_FIRST_64 = [
-    "FP1", "FPZ", "FP2", "AF9", "AF7", "AF5", "AF3", "AF1", "AFZ", "AF2", "AF4", "AF6", "AF8", "AF10",
+# Reproduced verbatim from https://github.com/935963004/LaBraM/blob/main/utils.py (official repo,
+# cloned and inspected directly, TMLR round-3 revision Task A2/A3). This is the FULL 136-entry
+# vocabulary, not a truncated subset: round-3 revision discovered that the earlier
+# STANDARD_1020_FIRST_64 truncation (and the resulting LABRAM_CHANNELS/DROPPED_CHANNELS below) was
+# an artifact of one specific braindecode-converted checkpoint's smaller position_embedding table
+# (65 = 1 CLS + 64 channel slots), not a property of the official LaBraM architecture (whose own
+# checkpoint's real position_embedding is (1, 129, 200) = 1 CLS + 128 channel slots -- verified by
+# loading the official checkpoint directly). Which of this project's 22 channels are actually
+# usable now depends on the SPECIFIC checkpoint file downloaded at runtime (see
+# `usable_channels_for_checkpoint` below), since braindecode's hosted conversion has been observed
+# to vary in position_embedding size across environments/download times.
+STANDARD_1020_FULL = [
+    "FP1", "FPZ", "FP2",
+    "AF9", "AF7", "AF5", "AF3", "AF1", "AFZ", "AF2", "AF4", "AF6", "AF8", "AF10",
     "F9", "F7", "F5", "F3", "F1", "FZ", "F2", "F4", "F6", "F8", "F10",
     "FT9", "FT7", "FC5", "FC3", "FC1", "FCZ", "FC2", "FC4", "FC6", "FT8", "FT10",
     "T9", "T7", "C5", "C3", "C1", "CZ", "C2", "C4", "C6", "T8", "T10",
     "TP9", "TP7", "CP5", "CP3", "CP1", "CPZ", "CP2", "CP4", "CP6", "TP8", "TP10",
-    "P9", "P7", "P5", "P3", "P1", "PZ",
+    "P9", "P7", "P5", "P3", "P1", "PZ", "P2", "P4", "P6", "P8", "P10",
+    "PO9", "PO7", "PO5", "PO3", "PO1", "POZ", "PO2", "PO4", "PO6", "PO8", "PO10",
+    "O1", "OZ", "O2", "O9", "CB1", "CB2",
+    "IZ", "O10", "T3", "T5", "T4", "T6", "M1", "M2", "A1", "A2",
+    "CFC1", "CFC2", "CFC3", "CFC4", "CFC5", "CFC6", "CFC7", "CFC8",
+    "CCP1", "CCP2", "CCP3", "CCP4", "CCP5", "CCP6", "CCP7", "CCP8",
+    "T1", "T2", "FTT9h", "TTP7h", "TPP9h", "FTT10h", "TPP8h", "TPP10h",
 ]
 
-# This project's standard 22-channel montage (paper/config.py::COMMON_CHANNELS), minus the 2
-# channels not covered by this checkpoint's 64-slot vocabulary (P2, POz).
+# Backwards-compatible alias: earlier round-2 code imported this name. Kept pointing at the first
+# 64 entries of the full table (identical values to the old hardcoded list) so any stale import
+# still resolves, though new code should use STANDARD_1020_FULL + usable_channels_for_checkpoint.
+STANDARD_1020_FIRST_64 = STANDARD_1020_FULL[:64]
+
+# Static fallback channel list (used only if a checkpoint's capacity cannot be determined before
+# data loading needs a fixed channel set, e.g. module import time). Prefer
+# `usable_channels_for_checkpoint(n_slots)` wherever the checkpoint has already been downloaded.
 LABRAM_CHANNELS = [
     "Fz", "FC3", "FC1", "FCz", "FC2", "FC4",
     "C5", "C3", "C1", "Cz", "C2", "C4", "C6",
@@ -98,24 +119,74 @@ LABRAM_PATCH_SIZE = 200
 LABRAM_TMIN, LABRAM_TMAX = config.TMIN, config.TMAX  # 0.0, 3.0s -- same window as the rest of the project
 
 
+def usable_channels_for_checkpoint(n_checkpoint_slots):
+    """Returns (usable_channels, dropped_channels) from this project's full 22-channel montage
+    (config.COMMON_CHANNELS), keeping only channels whose index in STANDARD_1020_FULL is within
+    the given checkpoint's channel-slot capacity (n_checkpoint_slots = position_embedding.shape[1]
+    - 1, i.e. excluding the CLS slot). Lets the same code path work whether the downloaded
+    checkpoint has the old, truncated 64-slot table or the official 128-slot one."""
+    usable, dropped = [], []
+    for ch in config.COMMON_CHANNELS:
+        idx = STANDARD_1020_FULL.index(ch.upper())
+        (usable if idx < n_checkpoint_slots else dropped).append(ch)
+    return usable, dropped
+
+
 def get_input_chans(ch_names):
-    """Verbatim port of LaBraM's own `get_input_chans` (see module docstring for source)."""
+    """Verbatim port of LaBraM's own `get_input_chans` (see module docstring for source), now
+    indexing into the FULL 136-entry table rather than a checkpoint-specific truncation."""
     input_chans = [0]  # CLS token
     for ch_name in ch_names:
-        input_chans.append(STANDARD_1020_FIRST_64.index(ch_name.upper()) + 1)
+        input_chans.append(STANDARD_1020_FULL.index(ch_name.upper()) + 1)
     return input_chans
 
 
-def load_bnci_200hz(subjects=None):
-    """BCI-IV 2a at 200 Hz, restricted to LABRAM_CHANNELS, for this experiment only -- mirrors
-    paper/data.py::load_bnci_all but with this experiment's own sampling rate/channel subset
-    rather than touching the shared config (this deviation is specific to this one comparison)."""
+_CHECKPOINT_CACHE = {}
+
+
+def download_labram_checkpoint():
+    """Downloads (or reuses an already-downloaded, in-process-cached) copy of the braindecode-
+    converted LaBraM-base checkpoint and returns (state_dict_without_embeddings, orig_pos_embed,
+    orig_temp_embed). Centralized here so every caller checks the SAME checkpoint's actual
+    position_embedding size rather than assuming a fixed channel count -- round-3 revision found
+    this varies (65 vs. 129 slots observed across environments/download times)."""
+    if "data" in _CHECKPOINT_CACHE:
+        return _CHECKPOINT_CACHE["data"]
+    ckpt_path = hf_hub_download("braindecode/Labram-Braindecode", "braindecode_labram_base.pt")
+    state_dict = dict(torch.load(ckpt_path, map_location="cpu", weights_only=False))
+    orig_pos_embed = state_dict.pop("position_embedding")
+    orig_temp_embed = state_dict.pop("temporal_embedding")
+    for key in [k for k in state_dict if k.startswith("final_layer")]:
+        state_dict.pop(key)
+    result = (state_dict, orig_pos_embed, orig_temp_embed)
+    _CHECKPOINT_CACHE["data"] = result
+    return result
+
+
+def get_labram_channels():
+    """Determines, from the ACTUAL downloaded checkpoint's position_embedding size, which of this
+    project's 22 channels (config.COMMON_CHANNELS) this checkpoint can represent. Replaces the
+    round-2 convention of a hardcoded 20-channel LABRAM_CHANNELS list, which assumed a specific
+    (65-slot) checkpoint; round-3 found the actual downloaded file's size is not always that."""
+    _, orig_pos_embed, _ = download_labram_checkpoint()
+    n_checkpoint_slots = orig_pos_embed.shape[1] - 1  # exclude CLS
+    usable, dropped = usable_channels_for_checkpoint(n_checkpoint_slots)
+    return usable, dropped
+
+
+def load_bnci_200hz(subjects=None, channels=None):
+    """BCI-IV 2a at 200 Hz, restricted to `channels` (defaults to whatever this run's downloaded
+    checkpoint can represent, via get_labram_channels()) -- mirrors paper/data.py::load_bnci_all
+    but with this experiment's own sampling rate/channel subset rather than touching the shared
+    config (this deviation is specific to this one comparison)."""
     from moabb.datasets import BNCI2014_001
     from moabb.paradigms import MotorImagery
     from sklearn.preprocessing import LabelEncoder
 
     subjects = subjects or config.EVAL_SUBJECTS
-    paradigm = MotorImagery(channels=LABRAM_CHANNELS, resample=LABRAM_SFREQ,
+    if channels is None:
+        channels, _ = get_labram_channels()
+    paradigm = MotorImagery(channels=channels, resample=LABRAM_SFREQ,
                              tmin=LABRAM_TMIN, tmax=LABRAM_TMAX)
     dataset = BNCI2014_001()
     X, y, metadata = paradigm.get_data(dataset=dataset, subjects=subjects)
@@ -139,30 +210,52 @@ def load_bnci_200hz(subjects=None):
     return per_subject, label_encoder
 
 
-def load_frozen_labram(n_chans, n_times, device):
+def load_frozen_labram(n_chans, n_times, device, channels=None):
     """Downloads the braindecode-converted LaBraM-base checkpoint (MIT-licensed, see module
     docstring) and returns a frozen encoder whose position_embedding has been sliced to exactly
-    this experiment's channel subset (in LABRAM_CHANNELS order) and whose temporal_embedding has
-    been sliced to this experiment's patch count."""
+    this experiment's channel subset (in `channels` order, defaulting to get_labram_channels()'s
+    dynamically-determined usable subset for whichever checkpoint was actually downloaded this
+    run) and whose temporal_embedding has been sliced to this experiment's patch count.
+
+    TMLR round-3 revision, Task A1 fix: the braindecode ``Labram`` constructor defaults to
+    ``qk_norm=None, init_values=None``, which does not create the per-block query/key-normalization
+    LayerNorms or layer-scale (``gamma_1``/``gamma_2``) parameters that the official LaBraM
+    architecture has and that this checkpoint was pretrained with. Constructing the model without
+    these two arguments silently drops 72 trained parameters per the checkpoint's own keys (6 per
+    block x 12 blocks: ``attn.q_norm``/``attn.k_norm`` weight+bias, ``gamma_1``, ``gamma_2``) --
+    confirmed via ``paper/diagnose_labram_weight_loading.py``'s ``unexpected_keys`` audit, which
+    this project's original assertion (on ``missing_keys`` only) never checked. Passing
+    ``qk_norm=partial(nn.LayerNorm, eps=1e-6)`` (matching the official repo's own
+    ``labram_base_patch200_200`` factory) and any non-``None`` ``init_values`` (the real gamma
+    values are overwritten by the loaded state dict regardless of this placeholder) makes every
+    one of those 72 keys load correctly, with zero remaining ``unexpected_keys``.
+
+    TMLR round-3 revision, Task A2/A3 fix: the checkpoint's own position_embedding size (number of
+    channel slots) is read dynamically rather than assumed to be 64 -- observed to vary across
+    environments/download times (65 vs. 129 slots seen this round) -- see
+    `usable_channels_for_checkpoint` / `get_labram_channels`."""
+    from functools import partial
+
+    import torch.nn as nn
     from braindecode.models import Labram
 
-    ckpt_path = hf_hub_download("braindecode/Labram-Braindecode", "braindecode_labram_base.pt")
-    state_dict = dict(torch.load(ckpt_path, map_location="cpu", weights_only=False))
-    orig_pos_embed = state_dict.pop("position_embedding")
-    orig_temp_embed = state_dict.pop("temporal_embedding")
-    # The classification head is task-specific (this checkpoint happens to still carry one from
-    # its own conversion/testing); we never use it -- features come from forward_features(), which
-    # stops before final_layer. Drop it so load_state_dict doesn't choke on the shape mismatch.
-    for key in [k for k in state_dict if k.startswith("final_layer")]:
-        state_dict.pop(key)
+    state_dict, orig_pos_embed, orig_temp_embed = download_labram_checkpoint()
+    state_dict = dict(state_dict)  # copy: caller's model.load_state_dict below must not mutate the cache
 
-    model = Labram(n_chans=n_chans, n_times=n_times, n_outputs=2, patch_size=LABRAM_PATCH_SIZE)
+    if channels is None:
+        channels, _ = get_labram_channels()
+
+    model = Labram(n_chans=n_chans, n_times=n_times, n_outputs=2, patch_size=LABRAM_PATCH_SIZE,
+                    qk_norm=partial(nn.LayerNorm, eps=1e-6), init_values=0.1)
     incompatible = model.load_state_dict(state_dict, strict=False)
     expected_missing = {"position_embedding", "temporal_embedding", "final_layer.weight", "final_layer.bias"}
     assert set(incompatible.missing_keys) == expected_missing, (
         f"Unexpected missing keys when loading the LaBraM backbone: {incompatible.missing_keys}")
+    assert not incompatible.unexpected_keys, (
+        f"Unexpected (silently-dropped) keys when loading the LaBraM backbone: "
+        f"{incompatible.unexpected_keys}")
 
-    input_chans = get_input_chans(LABRAM_CHANNELS)
+    input_chans = get_input_chans(channels)
     with torch.no_grad():
         model.position_embedding.copy_(orig_pos_embed[:, input_chans])
         n_patch = model.temporal_embedding.shape[1]
@@ -207,10 +300,11 @@ def run(subjects=None, device: str = None):
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     subjects = subjects or config.EVAL_SUBJECTS
 
-    per_subject, label_encoder = load_bnci_200hz(subjects)
+    used_channels, dropped_channels = get_labram_channels()
+    per_subject, label_encoder = load_bnci_200hz(subjects, channels=used_channels)
     n_classes = len(label_encoder.classes_)
     n_chans, n_times = next(iter(per_subject.values()))[0].shape[1:]
-    print(f"LaBraM comparison: n_chans={n_chans} (dropped {DROPPED_CHANNELS}), "
+    print(f"LaBraM comparison: n_chans={n_chans} (dropped {dropped_channels}), "
           f"n_times={n_times} @ {LABRAM_SFREQ}Hz, n_classes={n_classes}")
 
     encoder = load_frozen_labram(n_chans, n_times, device)
@@ -238,7 +332,7 @@ def run(subjects=None, device: str = None):
     accs = np.array([r["accuracy"] for r in fold_results])
     kappas = np.array([r["kappa"] for r in fold_results])
     summary = {"variant": "labram_zeroshot_linear_probe", "n_subjects": len(fold_results),
-               "n_chans_used": n_chans, "dropped_channels": ",".join(DROPPED_CHANNELS),
+               "n_chans_used": n_chans, "dropped_channels": ",".join(dropped_channels),
                "accuracy_mean": accs.mean(), "accuracy_std": accs.std(),
                "kappa_mean": kappas.mean(), "kappa_std": kappas.std()}
     print(f"[labram] LOSO accuracy: {summary['accuracy_mean']:.4f} +/- {summary['accuracy_std']:.4f}  "

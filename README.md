@@ -176,6 +176,11 @@ seeded at 42 unless a seed sweep is explicitly being performed.
 | SPDNet matched-protocol fairness check, untuned (Table 8) | `eval_spdnet_matched_protocol.py` + `stats_spdnet_matched_protocol.py` | per-fold CSVs under `paper/results/` (`e1_dlloso_spdnet_matched_*`) |
 | SPDNet matched-protocol hyperparameter search (Table 8, "Robustness to hyperparameter tuning") | `tune_spdnet_matched_protocol.py` | `paper/results/spdnet_hparam_search_physionet30.csv` |
 | SPDNet matched-protocol fairness check, tuned config (Table 8, "Robustness to hyperparameter tuning") | `eval_spdnet_matched_protocol_tuned.py` + `stats_spdnet_tuned_protocol.py` | per-fold CSVs under `paper/results/` (`e1_dlloso_spdnet_tuned_*`) |
+| LaBraM weight-loading audit (state-dict key reconciliation) | `diagnose_labram_weight_loading.py` | `paper/results/a1_labram_statedict_audit.json` |
+| LaBraM qk-norm/layer-scale fix, buggy-vs-fixed comparison | `diagnose_labram_qknorm_fix.py` | `paper/results/a1_labram_qknorm_fix_stats.csv`, `a1_labram_qknorm_fix_perfold.csv` |
+| BCI-IV 2a FgMDM/MEKT no-EA vs. EA ablation | `eval_e9_alignment_ablation_bci2a.py` | `paper/results/stats_e9_alignment_ablation_bci2a.csv`, `bci2a_fgmdm_noea.csv`, `bci2a_mekt_noea.csv` |
+| Target-data-budget curve (Figure 8, Section 13.6) | `eval_e6_transductive_inductive.py` (pre-existing) + new stats computed this round | `paper/results/e6_transductive_inductive_summary.csv`, `e6_transductive_inductive_stats.csv` |
+| Ensemble-member diversity (pairwise disagreement, gain over best member) | `diagnose_ensemble_diversity.py` | `paper/results/e1_ensemble_diversity.csv` |
 
 Each script writes one per-fold CSV; every reported mean/std/kappa is independently recomputed
 from those CSVs by `paper/verify_all_claims.py`, which can be re-run to confirm every number in

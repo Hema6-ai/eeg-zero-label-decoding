@@ -55,6 +55,15 @@ from paper.stats_analysis import paired_comparison_from_dicts, holm_bonferroni, 
 RESULTS_DIR = config.RESULTS_DIR
 SEEDS = [42, 0, 123, 21, 7]
 WINDOWS = {"default": (0.0, 3.0), "alt": (0.3, 2.5)}
+# TMLR revision round 7, Task A4: a 4-second post-cue window matching the LaBraM benchmark-
+# protocol reproduction's window (reports/round7), so a LaBraM-vs-EEGNetv4+EA comparison under
+# that window uses matched preprocessing on the window dimension specifically. EEGNetv4+EA
+# otherwise keeps this project's own canonical band/channels/sampling rate (paper/data.py),
+# since LaBraM's own 0.1-75Hz/200Hz/notch convention is specific to that one checkpoint, not a
+# general requirement for a from-scratch supervised CNN baseline. Registered in WINDOWS so
+# run_cell() can look it up, but invoked directly for just (eegnetv4, ea, bench4s) rather than
+# through main()'s full arch x ea x window sweep, to avoid re-running the whole grid.
+WINDOWS["bench4s"] = (0.0, 4.0)
 EA_OPTIONS = ["none", "ea"]
 ARCHS = list(filter(None, os.environ.get("E1_ARCHS", "eegnetv4,shallowfbcspnet,atcnet").split(",")))
 DATASETS = list(filter(None, os.environ.get("E1_DATASETS", "bci2a,physionet30").split(",")))

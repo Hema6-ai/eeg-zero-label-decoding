@@ -47,24 +47,28 @@ from sklearn.preprocessing import LabelEncoder
 from paper import config
 from paper.align import euclidean_alignment
 from paper.eval_foundation_model_labram import (
-    LABRAM_CHANNELS, LABRAM_SFREQ, LABRAM_PATCH_SIZE, LABRAM_TMIN, LABRAM_TMAX,
-    get_input_chans, load_frozen_labram,
+    LABRAM_SFREQ, LABRAM_PATCH_SIZE, LABRAM_TMIN, LABRAM_TMAX,
+    get_input_chans, get_labram_channels, load_frozen_labram,
 )
 from paper.utils import classification_metrics
 
 RESULTS_DIR = config.RESULTS_DIR
 
 
-def load_subject_sessions_labram(subject, zscore: bool):
-    """BCI-IV 2a at LaBraM's native 200Hz/20-channel convention, split by its native train/eval
-    session labels (same split paper/train_eegnet_baseline.py::load_subject_sessions uses, just
-    at this experiment's sampling rate/channel subset). zscore=False keeps MOABB's native
-    amplitude scale (mean-centered per trial, but NOT divided by its own std) -- see module
-    docstring finding (ii)."""
+def load_subject_sessions_labram(subject, zscore: bool, channels=None):
+    """BCI-IV 2a at LaBraM's native 200Hz convention, restricted to `channels` (defaults to
+    whichever of this project's 22 channels this run's downloaded checkpoint can represent, via
+    get_labram_channels() -- round-3 revision: no longer a hardcoded 20-channel list), split by
+    its native train/eval session labels (same split paper/train_eegnet_baseline.py::
+    load_subject_sessions uses, just at this experiment's sampling rate/channel subset).
+    zscore=False keeps MOABB's native amplitude scale (mean-centered per trial, but NOT divided by
+    its own std) -- see module docstring finding (ii)."""
     from moabb.datasets import BNCI2014_001
     from moabb.paradigms import MotorImagery
 
-    paradigm = MotorImagery(channels=LABRAM_CHANNELS, resample=LABRAM_SFREQ,
+    if channels is None:
+        channels, _ = get_labram_channels()
+    paradigm = MotorImagery(channels=channels, resample=LABRAM_SFREQ,
                              tmin=LABRAM_TMIN, tmax=LABRAM_TMAX)
     X, y, metadata = paradigm.get_data(dataset=BNCI2014_001(), subjects=[subject])
     n_times_exact = (X.shape[-1] // LABRAM_PATCH_SIZE) * LABRAM_PATCH_SIZE

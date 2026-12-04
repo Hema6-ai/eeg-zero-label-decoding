@@ -29,7 +29,7 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from paper import config
-from paper.eval_foundation_model_labram import load_bnci_200hz, load_frozen_labram, DROPPED_CHANNELS
+from paper.eval_foundation_model_labram import load_bnci_200hz, load_frozen_labram, get_labram_channels
 from paper.utils import classification_metrics
 
 MAX_EPOCHS = 40
@@ -129,11 +129,12 @@ def run(mode, subjects=None, device=None):
     device = device or ("cuda" if torch.cuda.is_available() else "cpu")
     subjects = subjects or config.EVAL_SUBJECTS
 
-    per_subject, label_encoder = load_bnci_200hz(subjects)
+    used_channels, dropped_channels = get_labram_channels()
+    per_subject, label_encoder = load_bnci_200hz(subjects, channels=used_channels)
     n_classes = len(label_encoder.classes_)
     n_chans, n_times = next(iter(per_subject.values()))[0].shape[1:]
     print(f"LaBraM source-only fine-tune (mode={mode}): n_chans={n_chans} "
-          f"(dropped {DROPPED_CHANNELS}), n_times={n_times}, n_classes={n_classes}", flush=True)
+          f"(dropped {dropped_channels}), n_times={n_times}, n_classes={n_classes}", flush=True)
 
     out_path = os.path.join(config.RESULTS_DIR, f"labram_source_finetune_{mode}.csv")
     done = {}

@@ -18,7 +18,7 @@ boxes = [
     ("4. Add domain adaptation",
      "MEKT-lite (JDA, tangent space), default settings\n→ 48.48%",
      "#e8f3e8", "#3f8f4f"),
-    ("5. Tune signal-quality levers",
+    ("5. Select window and covariance estimator",
      "Analysis window t*=[0.3,2.5]s (50.41%);\ncorrelation covariance estimator (51.22%)",
      "#fcefe3", "#c96a1e"),
     ("6. Ensemble",
@@ -27,7 +27,7 @@ boxes = [
     ("7. Stress-test",
      "10 further extensions (filter-banks, stacking,\npseudo-labeling, …) — none improve on ensemble",
      "#eae8f6", "#5d4f9e"),
-    ("8. Validate honestly",
+    ("8. Validate out-of-sample",
      "Fully nested LOSO (re-search per fold, source\nsubjects only) → 49.94%, 2.4–3.1pp below the\n"
      "in-sample figure; PhysioNet replication (51.95%)",
      "#eae8f6", "#5d4f9e"),
@@ -67,7 +67,7 @@ ax.annotate("", xy=(fig_w / 2, centers[-1][1]), xytext=(fig_w / 2, return_y + 0.
             arrowprops=dict(arrowstyle="-|>", color="#777777", lw=1.8))
 ax.text(fig_w / 2, return_y,
         "Return: 8-member MEKT-lite ensemble\n"
-        "49.94% honestly-nested zero-label LOSO accuracy (κ ≈ 0.333)\n"
+        "49.94% fully-nested zero-label LOSO accuracy (κ ≈ 0.333)\n"
         "(52.39% selected on these same subjects, optimistic),\n"
         "leakage-checked, cross-dataset replicated",
         fontsize=10.8, style="italic", ha="center", va="top")
